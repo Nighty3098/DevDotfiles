@@ -1,0 +1,43 @@
+[colors.primary]
+background = "#141415"
+foreground = "#cdcdcd"
+
+[colors.cursor]
+text = "#141415"
+cursor = "#cdcdcd"
+
+[colors.vi_mode_cursor]
+text = "#141415"
+cursor = "#aeaed1"
+
+[colors.selection]
+text = "#cdcdcd"
+background = "#333738"
+
+[colors.search.matches]
+foreground = "#141415"
+background = "#f3be7c"
+
+[colors.search.focused_match]
+foreground = "#141415"
+background = "#e0a363"
+
+[colors.normal]
+black   = "#252530"
+red     = "#d8647e"
+green   = "#7fa563"
+yellow  = "#f3be7c"
+blue    = "#6e94b2"
+magenta = "#bb9dbd"
+cyan    = "#aeaed1"
+white   = "#cdcdcd"
+
+[colors.bright]
+black   = "#606079"
+red     = "#e08398"
+green   = "#99b782"
+yellow  = "#f5cb96"
+blue    = "#8ba9c1"
+magenta = "#c9b1ca"
+cyan    = "#bebeda"
+white   = "#d7d7d7"
