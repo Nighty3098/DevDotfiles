@@ -1,0 +1,35 @@
+[general]
+live_config_reload = true
+working_directory = "C:/Users/nighty/Desktop"
+
+
+import = [
+  "themes/themes/vague.toml"
+]
+
+[window]
+dimensions = { columns = 120, lines = 35 }
+padding = { x = 10, y = 10 }
+opacity = 1
+decorations = "Full"
+startup_mode = "Windowed"
+
+[font]
+normal = { family = "JetBrainsMono Nerd Font", style = "Regular" }
+bold = { family = "JetBrainsMono Nerd Font", style = "Bold" }
+italic = { family = "JetBrainsMono Nerd Font", style = "Italic" }
+size = 11.5
+
+[cursor]
+style = { shape = "Beam", blinking = "On" }
+vi_mode_style = { shape = "Block", blinking = "Off" }
+
+[terminal]
+shell = { program = "powershell.exe", args = ["-NoLogo"] }
+# shell = { program = "pwsh.exe", args = ["-NoLogo"] }
+# shell = { program = "wsl.exe" }
+
+[keyboard]
+bindings = [
+  { key = "N", mods = "Control|Shift", action = "CreateNewWindow" },
+]
