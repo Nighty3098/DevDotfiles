@@ -25,7 +25,7 @@ style = { shape = "Beam", blinking = "On" }
 vi_mode_style = { shape = "Block", blinking = "Off" }
 
 [terminal]
-shell = { program = "powershell.exe", args = ["-NoLogo"] }
+shell = { program = "nu.exe" }
 # shell = { program = "pwsh.exe", args = ["-NoLogo"] }
 # shell = { program = "wsl.exe" }
 
