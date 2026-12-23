@@ -142,14 +142,13 @@
   "scm.diffDecorations": "none",
   "scm.showIncomingChanges": "always",
   "scm.showOutgoingChanges": "always",
-  "window.title": " ",
   "window.dialogStyle": "custom",
   "window.density.editorTabHeight": "default",
   "window.zoomLevel": 0.5,
-  "window.commandCenter": false,
+  "window.commandCenter": true,
   "window.nativeFullScreen": true,
   "window.nativeTabs": false,
-
+  "window.title": "${dirty}${activeEditorShort}${separator}${rootName}",
   "editor.guides.indentation": false,
   "workbench.editor.empty.hint": "hidden",
   "editor.tokenColorCustomizations": {
@@ -382,5 +381,8 @@
   "window.customTitleBarVisibility": "auto",
   "granite.localModelSize": "large",
   "workbench.activityBar.compact": true,
-  "workbench.activityBar.location": "top"
+  "workbench.activityBar.location": "top",
+  "workbench.navigationControl.enabled": false,
+  "workbench.browser.showInTitleBar": false,
+  "workbench.editor.editorActionsLocation": "hidden"
 }
