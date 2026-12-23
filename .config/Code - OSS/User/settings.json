@@ -36,9 +36,9 @@
   "editor.cursorSmoothCaretAnimation": "explicit",
   "editor.folding": false,
   "editor.foldingStrategy": "auto",
-  "editor.fontFamily": "Iosevka Nerd Font",
+  "editor.fontFamily": "Iosevka Nerd Font Mono",
   "editor.fontLigatures": true,
-  "editor.lineHeight": 1.5,
+  "editor.lineHeight": 1.3,
   "editor.lineNumbers": "on",
   "editor.matchBrackets": "never",
   "editor.minimap.enabled": false,
@@ -53,7 +53,7 @@
   "editor.tabCompletion": "on",
   "editor.wordWrap": "off",
   "editor.inlineSuggest.enabled": true,
-  "editor.hover.enabled": true,
+  "editor.hover.enabled": "on",
   "editor.lightbulb.enabled": "off",
   "editor.stickyScroll.enabled": false,
   "editor.suggestFontSize": 14,
@@ -69,9 +69,9 @@
   "editor.showFoldingControls": "never",
 
   // Настройки интерфейса
-  "workbench.colorTheme": "Ayu Mirage",
+  "workbench.colorTheme": "Night Owl",
   "workbench.editor.showIcons": true,
-  "workbench.editor.showTabs": "single",
+  "workbench.editor.showTabs": "none",
   "workbench.editor.tabSizing": "shrink",
   "workbench.panel.defaultLocation": "bottom",
   "workbench.tips.enabled": false,
@@ -90,7 +90,7 @@
   "workbench.localHistory.maxFileSize": 1000,
   "workbench.activityBar.orientation": "vertical",
   "workbench.editor.enablePreview": false,
-  "workbench.iconTheme": "bearded-icons",
+  "workbench.iconTheme": null,
   "workbench.settings.applyToAllProfiles": [],
 
   "problems.decorations.enabled": false,
@@ -99,7 +99,7 @@
   // Настройки терминала
   "terminal.integrated.fontFamily": "JetBrainsMono NF",
   "terminal.integrated.gpuAcceleration": "on",
-  "terminal.integrated.lineHeight": 1.5,
+  "terminal.integrated.lineHeight": 1.3,
   "terminal.integrated.tabs.enabled": true,
 
   // Настройки Git
@@ -142,9 +142,6 @@
   "scm.diffDecorations": "none",
   "scm.showIncomingChanges": "always",
   "scm.showOutgoingChanges": "always",
-
-  // Настройки окна
-  "window.menuBarVisibility": "toggle",
   "window.title": " ",
   "window.dialogStyle": "custom",
   "window.density.editorTabHeight": "default",
@@ -278,6 +275,7 @@
   "breadcrumbs.showTypeParameters": false,
   "breadcrumbs.showVariables": false,
   "breadcrumbs.symbolPath": "off",
+  "breadcrumbs.enabled": false,
 
   "vscode_custom_css.imports": [
     "file:///home/nighty/.config/Code/User/custom.css",
@@ -287,7 +285,7 @@
   "editor.fontSize": 14,
   "explorer.excludeGitIgnore": true,
   "workbench.productIconTheme": "bongocat",
-  "window.titleBarStyle": "native",
+  "window.titleBarStyle": "custom",
   "notebook.output.fontFamily": "JetBrainsMono NF",
   "terminal.integrated.mouseWheelZoom": true,
   "editor.mouseWheelZoom": true,
@@ -312,7 +310,7 @@
   "cursorcode.prompt": "Как можно оптимизировать код",
   "projectManager.git.baseFolders": ["~/Development/Git"],
   "explorer.confirmDelete": false,
-  "workbench.statusBar.visible": true,
+  "workbench.statusBar.visible": false,
   "github.copilot.advanced": {
     "authProvider": "github-enterprise"
   },
@@ -381,6 +379,8 @@
     "/tmp/postman-http-request-pre-request.instructions.md": true
   },
   "terminal.integrated.fontSize": 13,
-  "window.customTitleBarVisibility": "never",
-  "granite.localModelSize": "large"
+  "window.customTitleBarVisibility": "auto",
+  "granite.localModelSize": "large",
+  "workbench.activityBar.compact": true,
+  "workbench.activityBar.location": "top"
 }
