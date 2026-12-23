@@ -5,6 +5,29 @@
     "strings": true,
     "other": true
   },
+  "terminal.integrated.profiles.windows": {
+    "PowerShell": {
+      "source": "PowerShell",
+      "icon": "terminal-powershell"
+    },
+    "Command Prompt": {
+      "path": [
+        "${env:windir}\\Sysnative\\cmd.exe",
+        "${env:windir}\\System32\\cmd.exe"
+      ],
+      "args": [],
+      "icon": "terminal-cmd"
+    },
+    "Git Bash": {
+      "source": "Git Bash",
+      "icon": "terminal-git-bash"
+    },
+    "nu": {
+      "path": "C:\\Users\\Nighty\\AppData\\Local\\Programs\\nu\\bin\\nu.exe",
+      "args": []
+    }
+  },
+  "terminal.integrated.defaultProfile.windows": "nu",
   "editor.accessibilitySupport": "off",
   "editor.autoIndent": "full",
   "editor.bracketPairColorization.enabled": true,
@@ -119,7 +142,6 @@
   "scm.diffDecorations": "none",
   "scm.showIncomingChanges": "always",
   "scm.showOutgoingChanges": "always",
-
 
   // Настройки окна
   "window.menuBarVisibility": "toggle",
@@ -270,7 +292,7 @@
   "terminal.integrated.mouseWheelZoom": true,
   "editor.mouseWheelZoom": true,
   "explorer.confirmDragAndDrop": false,
-"animations.Install-Method": "Custom CSS and JS",
+  "animations.Install-Method": "Custom CSS and JS",
   "errorLens.gutterIconsEnabled": true,
   "errorLens.codeLensEnabled": true,
   "explorer.fileNesting.patterns": {
@@ -288,9 +310,7 @@
     "*.s3db": "${capture}.${extname}-*"
   },
   "cursorcode.prompt": "Как можно оптимизировать код",
-  "projectManager.git.baseFolders": [
-    "~/Development/Git"
-  ],
+  "projectManager.git.baseFolders": ["~/Development/Git"],
   "explorer.confirmDelete": false,
   "workbench.statusBar.visible": true,
   "github.copilot.advanced": {
@@ -362,6 +382,5 @@
   },
   "terminal.integrated.fontSize": 13,
   "window.customTitleBarVisibility": "never",
-  "granite.localModelSize": "large",
-
+  "granite.localModelSize": "large"
 }
