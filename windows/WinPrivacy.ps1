@@ -1,46 +1,58 @@
 <#
 .SYNOPSIS
-    WinPrivacyCleanup.ps1 — Edge / OneDrive / bloatware removal + deep telemetry shutdown.
+    WinPrivacyCleanup.ps1 v1.5.0 — Edge / OneDrive / bloatware removal + deep telemetry shutdown.
 .DESCRIPTION
-    Run as Administrator, under the same account whose HKCU settings you want to tweak.
+    Hybrid build: stability of v1.3.0 + aggression of v1.4.0.
+    Run as Administrator under the account whose HKCU you want to tweak.
+
     Switches:
-      -SkipRestorePoint     skip restore point creation (and the prompt if it fails)
-      -BlockHosts           also block telemetry domains via hosts (Defender may flag it)
-      -KeepWebView2Updater  do NOT disable/delete edgeupdate/edgeupdatem (WebView2 keeps updating)
-      -RemoveAsusUtils      also remove ASUS PC Assistant and Intelligo AI Noise-Canceling
-      -Yes                  run without the confirmation prompt
+      -SkipRestorePoint     skip restore point creation
+      -BlockHosts           block telemetry domains via hosts (Defender may flag)
+      -KeepWebView2Updater  preserve edgeupdate/edgeupdatem for WebView2
+      -RemoveAsusUtils      also remove ASUS PC Assistant & Intelligo AI
+      -UseTrustedInstaller  download NtObjectManager & force-remove stubborn Edge
+      -Yes                  unattended mode
+
 .EXAMPLE
-    .\WinPrivacyCleanup.ps1
+    .\WinPrivacyCleanup.ps1 -UseTrustedInstaller -BlockHosts -Yes
 .EXAMPLE
-    .\WinPrivacyCleanup.ps1 -BlockHosts -KeepWebView2Updater -Yes
+    .\WinPrivacyCleanup.ps1 -KeepWebView2Updater -Yes
+
 .NOTES
-    Save as UTF-8 (BOM recommended for Windows PowerShell 5.1). Log is written next to the script.
-    Untouched: WebView2 (EdgeWebView), Microsoft Store, Winget, drivers, personal OneDrive files.
+    Save as UTF-8 with BOM for Windows PowerShell 5.1.
     Idempotent — safe to re-run after major Windows updates.
-    WARNING: By default, Edge update services and scheduled tasks are permanently deleted.
-             Use -KeepWebView2Updater to preserve WebView2 auto-updates.
+    WARNING: By default Edge update services/tasks are permanently deleted.
+             Use -KeepWebView2Updater to keep WebView2 auto-updates alive.
 #>
+
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [switch]$SkipRestorePoint,     # skip restore point creation
-    [switch]$BlockHosts,           # optional hosts-based domain blocking
-    [switch]$KeepWebView2Updater,  # keep WebView2 auto-updates alive
-    [switch]$RemoveAsusUtils,      # optional ASUS utilities removal
-    [switch]$Yes                   # unattended mode
+    [switch]$SkipRestorePoint,
+    [switch]$BlockHosts,
+    [switch]$KeepWebView2Updater,
+    [switch]$RemoveAsusUtils,
+    [switch]$UseTrustedInstaller,
+    [switch]$Yes
 )
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
-$ScriptVersion         = '1.3.0'
+$ScriptVersion         = '1.5.0-hybrid'
 $StartTime             = Get-Date
-$script:StatOK = 0; $script:StatWarn = 0; $script:StatFail = 0
-$script:Step = 0;   $script:StepTotal = 10
+$script:StatOK   = 0
+$script:StatWarn = 0
+$script:StatFail = 0
+$script:Step     = 0
+$script:StepTotal = 10
 
 #region ── Admin check & logging ──────────────────────────────────────────────
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
            ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) { Write-Host 'Please run PowerShell as Administrator.' -ForegroundColor Red; exit 1 }
+if (-not $isAdmin) {
+    Write-Host 'Please run PowerShell as Administrator.' -ForegroundColor Red
+    exit 1
+}
 
 $LogDir  = if ($PSScriptRoot) { $PSScriptRoot } else { [Environment]::GetFolderPath('Desktop') }
 $LogFile = Join-Path $LogDir ('WinPrivacyCleanup_{0}.log' -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
@@ -53,7 +65,11 @@ function Write-Log {
     Write-Host (Get-Date -Format 'HH:mm:ss') -ForegroundColor DarkGray -NoNewline
     Write-Host " [$tag] " -ForegroundColor $color -NoNewline
     Write-Host $Message
-    switch ($Level) { 'OK' {$script:StatOK++} 'WARN' {$script:StatWarn++} 'FAIL' {$script:StatFail++} }
+    switch ($Level) {
+        'OK'   { $script:StatOK++ }
+        'WARN' { $script:StatWarn++ }
+        'FAIL' { $script:StatFail++ }
+    }
 }
 
 function Section {
@@ -67,26 +83,36 @@ function Section {
 #endregion
 
 #region ── Helpers ────────────────────────────────────────────────────────────
-# Registry write: create the key ONLY if missing (fixes PermissionDenied on protected branches),
-# set the value, then verify. On ACL denial — warn instead of crashing.
 function Set-RegValue {
-    param([string]$Path, [string]$Name, $Value,
-          [ValidateSet('DWord','String','ExpandString','QWord')][string]$Type = 'DWord')
+    param(
+        [string]$Path,
+        [string]$Name,
+        $Value,
+        [ValidateSet('DWord','String','ExpandString','QWord')][string]$Type = 'DWord'
+    )
     try {
-        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force -ErrorAction Stop | Out-Null }
+        if (-not (Test-Path $Path)) {
+            New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
+        }
         New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
     } catch {
-        try { Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type $Type -ErrorAction Stop }
-        catch {
-            Write-Log "Access denied: $Path\$Name — check branch ACL (may be locked by WPD/O&O): $($_.Exception.Message)" 'WARN'
+        try {
+            Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type $Type -ErrorAction Stop
+        } catch {
+            Write-Log "Access denied: $Path\$Name — check branch ACL: $($_.Exception.Message)" 'WARN'
             return
         }
     }
     try {
         $v = Get-ItemPropertyValue -Path $Path -Name $Name -ErrorAction Stop
-        if ("$v" -eq "$Value") { Write-Log "$Path -> $Name = $Value" 'OK' }
-        else { Write-Log "$Path\$Name is '$v', expected '$Value' (branch protected?)" 'WARN' }
-    } catch { Write-Log "Could not verify $Path\$Name" 'WARN' }
+        if ("$v" -eq "$Value") {
+            Write-Log "$Path -> $Name = $Value" 'OK'
+        } else {
+            Write-Log "$Path\$Name is '$v', expected '$Value' (branch protected?)" 'WARN'
+        }
+    } catch {
+        Write-Log "Could not verify $Path\$Name" 'WARN'
+    }
 }
 
 function Remove-AppxPackageSafe {
@@ -94,16 +120,51 @@ function Remove-AppxPackageSafe {
     $pkgs = Get-AppxPackage -Name $Name -AllUsers -ErrorAction SilentlyContinue |
             Where-Object { -not $_.NonRemovable -and $_.InstallLocation -notlike "$env:SystemRoot\SystemApps*" }
     foreach ($p in $pkgs) {
-        try { Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop
-              Write-Log "Package removed: $($p.Name)" 'OK' }
-        catch { Write-Log "Failed to remove $($p.Name): $($_.Exception.Message)" 'WARN' }
+        try {
+            Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop
+            Write-Log "Package removed: $($p.Name)" 'OK'
+        } catch {
+            Write-Log "Failed to remove $($p.Name): $($_.Exception.Message)" 'WARN'
+        }
     }
     if (-not $pkgs) { Write-Log "Package not found / protected (skip): $Name" }
-    if ($null -eq $script:ProvCache) { $script:ProvCache = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue) }
+
+    if ($null -eq $script:ProvCache) {
+        $script:ProvCache = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue)
+    }
     $script:ProvCache | Where-Object { $_.DisplayName -like $Name } | ForEach-Object {
-        try { Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction Stop | Out-Null
-              Write-Log "Provisioned package removed: $($_.DisplayName)" 'OK' }
-        catch { Write-Log "Provisioned $($_.DisplayName): $($_.Exception.Message)" 'WARN' }
+        try {
+            Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction Stop | Out-Null
+            Write-Log "Provisioned removed: $($_.DisplayName)" 'OK'
+        } catch {
+            Write-Log "Provisioned $($_.DisplayName): $($_.Exception.Message)" 'WARN'
+        }
+    }
+}
+
+function Invoke-AsTrustedInstaller {
+    param([string]$ScriptBlockText)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue)) {
+            Write-Log 'Installing NuGet package provider...'
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction Stop | Out-Null
+        }
+        if (-not (Get-Module -ListAvailable -Name NtObjectManager)) {
+            Write-Log 'Downloading NtObjectManager from PSGallery...'
+            Install-Module -Name NtObjectManager -Force -Scope CurrentUser -AllowClobber -ErrorAction Stop
+        }
+        Import-Module NtObjectManager -ErrorAction Stop
+        Start-Service TrustedInstaller -ErrorAction Stop
+        $tiProc = Get-NtProcess -Name TrustedInstaller.exe -ErrorAction Stop
+        $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ScriptBlockText))
+        $child = New-Win32Process "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand $enc" `
+                    -ParentProcess $tiProc -ErrorAction Stop
+        $child.Process.Wait(30000) | Out-Null
+        $child.Dispose()
+        Write-Log 'TrustedInstaller cleanup block completed' 'OK'
+    } catch {
+        Write-Log "TrustedInstaller escalation failed: $($_.Exception.Message)" 'WARN'
     }
 }
 
@@ -116,11 +177,13 @@ function Disable-ServiceSafe {
         Set-Service -Name $Name -StartupType Disabled -ErrorAction Stop
         Write-Log "Service disabled: $Name" 'OK'
     } catch {
-        # Fallback: disable via registry (Start=4) when SCM refuses
         try {
-            New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" -Name 'Start' -Value 4 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" `
+                -Name 'Start' -Value 4 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
             Write-Log "Service $Name disabled via registry (Start=4), applies after reboot" 'OK'
-        } catch { Write-Log "Service ${Name}: $($_.Exception.Message)" 'WARN' }
+        } catch {
+            Write-Log "Service ${Name}: $($_.Exception.Message)" 'WARN'
+        }
     }
 }
 
@@ -138,16 +201,22 @@ function Remove-ServiceSafe {
     }
 }
 
-# Fix: Disable-ScheduledTask does not accept a full path in -TaskName
 function Disable-TaskSafe {
     param([string]$FullPath)
     $i = $FullPath.LastIndexOf('\')
-    $taskPath = $FullPath.Substring(0, $i + 1); $taskName = $FullPath.Substring($i + 1)
+    $taskPath = $FullPath.Substring(0, $i + 1)
+    $taskName = $FullPath.Substring($i + 1)
     $t = Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue
     if ($t) {
-        try { $t | Disable-ScheduledTask -ErrorAction Stop | Out-Null; Write-Log "Task disabled: $FullPath" 'OK' }
-        catch { Write-Log "Task ${FullPath}: $($_.Exception.Message)" 'WARN' }
-    } else { Write-Log "Task not found (skip): $FullPath" }
+        try {
+            $t | Disable-ScheduledTask -ErrorAction Stop | Out-Null
+            Write-Log "Task disabled: $FullPath" 'OK'
+        } catch {
+            Write-Log "Task ${FullPath}: $($_.Exception.Message)" 'WARN'
+        }
+    } else {
+        Write-Log "Task not found (skip): $FullPath"
+    }
 }
 
 function Remove-TaskSafe {
@@ -158,15 +227,21 @@ function Remove-TaskSafe {
         try {
             $t | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
             Write-Log "Task deleted: $($t.TaskPath)$($t.TaskName)" 'OK'
-        } catch { Write-Log "Task $($t.TaskName): $($_.Exception.Message)" 'WARN' }
+        } catch {
+            Write-Log "Task $($t.TaskName): $($_.Exception.Message)" 'WARN'
+        }
     }
 }
 
 function Remove-PathSafe {
     param([string]$Path)
     if (Test-Path -LiteralPath $Path) {
-        try { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop; Write-Log "Removed: $Path" 'OK' }
-        catch { Write-Log "Failed: $Path — $($_.Exception.Message)" 'WARN' }
+        try {
+            Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+            Write-Log "Removed: $Path" 'OK'
+        } catch {
+            Write-Log "Failed: $Path — $($_.Exception.Message)" 'WARN'
+        }
     }
 }
 #endregion
@@ -174,7 +249,7 @@ function Remove-PathSafe {
 #region ── Banner & confirmation ──────────────────────────────────────────────
 Write-Host ''
 Write-Host '  WinPrivacyCleanup ' -ForegroundColor Cyan -NoNewline
-Write-Host "v$ScriptVersion · Windows debloat & privacy hardening" -ForegroundColor DarkGray
+Write-Host "v$ScriptVersion · hybrid debloat & privacy hardening" -ForegroundColor DarkGray
 Write-Host ('  ' + '─' * 62) -ForegroundColor DarkGray
 Write-Host @'
 
@@ -187,22 +262,33 @@ Write-Host @'
   Untouched: WebView2, Store, Winget, drivers, personal OneDrive files.
 
 '@ -ForegroundColor Yellow
-if (-not $Yes -and (Read-Host 'Continue? (y/N)') -ne 'y') { Stop-Transcript; exit 0 }
+
+if (-not $Yes -and (Read-Host 'Continue? (y/N)') -ne 'y') {
+    Stop-Transcript
+    exit 0
+}
 #endregion
 
 #region ── 1. Restore point ───────────────────────────────────────────────────
 Section 'Restore point'
 if (-not $SkipRestorePoint) {
     try {
-        Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore' 'SystemRestorePointCreationFrequency' 0
+        Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore' `
+            'SystemRestorePointCreationFrequency' 0
         $enableParams = @{
-            Namespace = 'root/default'; ClassName = 'SystemRestore'; MethodName = 'Enable'
-            Arguments = @{ Drive = "$env:SystemDrive\" }; ErrorAction = 'Stop'
+            Namespace   = 'root/default'
+            ClassName   = 'SystemRestore'
+            MethodName  = 'Enable'
+            Arguments   = @{ Drive = "$env:SystemDrive\" }
+            ErrorAction = 'Stop'
         }
         Invoke-CimMethod @enableParams | Out-Null
+
         $rpParams = @{
-            Namespace = 'root/default'; ClassName = 'SystemRestore'; MethodName = 'CreateRestorePoint'
-            Arguments = @{ Description = 'Before WinPrivacyCleanup'; RestorePointType = 12; EventType = 100 }
+            Namespace   = 'root/default'
+            ClassName   = 'SystemRestore'
+            MethodName  = 'CreateRestorePoint'
+            Arguments   = @{ Description = 'Before WinPrivacyCleanup'; RestorePointType = 12; EventType = 100 }
             ErrorAction = 'Stop'
         }
         $r = Invoke-CimMethod @rpParams
@@ -210,17 +296,23 @@ if (-not $SkipRestorePoint) {
         Write-Log 'Restore point created' 'OK'
     } catch {
         Write-Log "Restore point not created: $($_.Exception.Message)" 'WARN'
-        if ((Read-Host 'Continue WITHOUT a restore point? (y/N)') -ne 'y') { Stop-Transcript; exit 1 }
+        if ((Read-Host 'Continue WITHOUT a restore point? (y/N)') -ne 'y') {
+            Stop-Transcript
+            exit 1
+        }
     }
-} else { Write-Log 'Restore point skipped (-SkipRestorePoint)' }
+} else {
+    Write-Log 'Restore point skipped (-SkipRestorePoint)'
+}
 #endregion
 
 #region ── 2. Microsoft Edge ──────────────────────────────────────────────────
 Section 'Microsoft Edge removal'
 Stop-Process -Name 'msedge','MicrosoftEdgeUpdate' -Force -ErrorAction SilentlyContinue
 
-# 2.1 Classic uninstaller (if present)
-foreach ($root in @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application", "$env:ProgramFiles\Microsoft\Edge\Application")) {
+# 2.1 Classic uninstaller
+foreach ($root in @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application",
+                     "$env:ProgramFiles\Microsoft\Edge\Application")) {
     if (Test-Path $root) {
         Get-ChildItem $root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
             $setup = Join-Path $_.FullName 'Installer\setup.exe'
@@ -232,36 +324,88 @@ foreach ($root in @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application", "$env
     }
 }
 
-# 2.2 MSIX/UWP edition (WindowsApps, NonRemovable=False)
-Remove-AppxPackageSafe 'Microsoft.MicrosoftEdge.Stable'
-Remove-AppxPackageSafe 'Microsoft.MicrosoftEdge'   # legacy UWP, if still around
-$left = Get-AppxPackage -Name '*MicrosoftEdge*' -AllUsers -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notlike '*GameAssist*' }
-if ($left) { Write-Log "Edge packages still present: $($left.Name -join ', ') (possible regional restrictions)" 'WARN' }
-else { Write-Log 'Edge packages removed' 'OK' }
+# 2.2 MSIX/UWP + Deprovisioned/Staged cleanup
+$edgeFamily = 'Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe'
+Set-RegValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Deprovisioned\$edgeFamily" '(Default)' '' 'String'
 
-# 2.3 Update services & tasks (NOTE: edgeupdate also updates WebView2!)
-if ($KeepWebView2Updater) {
-    Write-Log 'edgeupdate/edgeupdatem kept (-KeepWebView2Updater): WebView2 will stay updated' 'WARN'
+# Standard staged cleanup (works when ACL allows)
+$stagedRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Staged'
+if (Test-Path $stagedRoot) {
+    Get-ChildItem $stagedRoot -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSChildName -like 'Microsoft.MicrosoftEdge.Stable*' } |
+        ForEach-Object {
+            try {
+                Remove-Item $_.PSPath -Recurse -Force -ErrorAction Stop
+                Write-Log "Cleared staged Edge key: $($_.PSChildName)" 'OK'
+            } catch {
+                Write-Log "Could not clear staged key (needs -UseTrustedInstaller): $($_.PSChildName)" 'WARN'
+            }
+        }
+}
+
+# Aggressive TI-based purge for stubborn installs
+if ($UseTrustedInstaller) {
+    Write-Log 'Running TrustedInstaller Edge purge (-UseTrustedInstaller)...'
+    $tiScript = @'
+Stop-Process -Name 'msedge','MicrosoftEdgeUpdate' -Force -ErrorAction SilentlyContinue
+$s = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application*\Installer\setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($s) { Start-Process $s.FullName -ArgumentList '--uninstall --system-level --verbose-logging --force-uninstall' -Wait }
+$stagedRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Staged'
+$eolRoot    = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife\S-1-5-18'
+Get-AppxPackage -AllUsers 'Microsoft.MicrosoftEdge.Stable' | ForEach-Object {
+    New-Item "$eolRoot\$($_.PackageFullName)" -Force | Out-Null
+    Remove-Item "$stagedRoot\$($_.PackageFullName)" -Recurse -Force -ErrorAction SilentlyContinue
+}
+Stop-Service AppXSvc -Force -ErrorAction SilentlyContinue
+Get-AppxPackage -AllUsers 'Microsoft.MicrosoftEdge.Stable' | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
+Remove-Item "${env:ProgramFiles(x86)}\Microsoft\Edge","${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate","${env:ProgramFiles(x86)}\Microsoft\EdgeCore" -Recurse -Force -ErrorAction SilentlyContinue
+'@
+    Invoke-AsTrustedInstaller -ScriptBlockText $tiScript
+}
+
+Remove-AppxPackageSafe 'Microsoft.MicrosoftEdge.Stable'
+Remove-AppxPackageSafe 'Microsoft.MicrosoftEdge'
+
+$left = Get-AppxPackage -Name '*MicrosoftEdge*' -AllUsers -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notlike '*GameAssist*' -and $_.Name -notlike '*DevToolsClient*' }
+if ($left) {
+    Write-Log "Edge packages still present: $($left.Name -join ', ') (try -UseTrustedInstaller)" 'WARN'
 } else {
-    Write-Log 'Disabling and DELETING edgeupdate/edgeupdatem — WebView2 will stop auto-updating!' 'WARN'
-    Disable-ServiceSafe 'edgeupdate'; Disable-ServiceSafe 'edgeupdatem'
-    Remove-ServiceSafe  'edgeupdate'; Remove-ServiceSafe  'edgeupdatem'
-    # Permanently unregister update tasks (return only with an Edge/WebView2 reinstall)
+    Write-Log 'Edge packages removed' 'OK'
+}
+
+# 2.3 Update services & tasks
+if ($KeepWebView2Updater) {
+    Write-Log 'edgeupdate/edgeupdatem kept (-KeepWebView2Updater): WebView2 stays updated' 'WARN'
+} else {
+    Write-Log 'Disabling and DELETING edgeupdate/edgeupdatem — WebView2 stops auto-updating!' 'WARN'
+    Disable-ServiceSafe 'edgeupdate'
+    Disable-ServiceSafe 'edgeupdatem'
+    Remove-ServiceSafe  'edgeupdate'
+    Remove-ServiceSafe  'edgeupdatem'
     Remove-TaskSafe '*MicrosoftEdgeUpdate*'
 }
 
-# 2.4 Block reinstall via Windows Update
+# 2.4 Block reinstall via registry + IFEO
 Set-RegValue 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' 'DoNotUpdateToEdgeWithChromium' 1
+Set-RegValue 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' 'InstallDefault' 0
+Set-RegValue 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' 'Install{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}' 0
+if (-not $KeepWebView2Updater) {
+    Set-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\MicrosoftEdgeUpdate.exe' `
+        'Debugger' 'systray.exe' 'String'
+}
 
-# 2.5 Shortcuts in Start Menu and on desktops
-$lnkRoots = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
-              "$env:APPDATA\Microsoft\Windows\Start Menu\Programs",
-              "$env:PUBLIC\Desktop", [Environment]::GetFolderPath('Desktop'))
+# 2.5 Shortcuts
+$lnkRoots = @(
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
+    "$env:APPDATA\Microsoft\Windows\Start Menu\Programs",
+    "$env:PUBLIC\Desktop",
+    [Environment]::GetFolderPath('Desktop')
+)
 Get-ChildItem -Path $lnkRoots -Filter '*Edge*.lnk' -Recurse -ErrorAction SilentlyContinue |
     ForEach-Object { Remove-PathSafe $_.FullName }
 
-# 2.6 All Edge data across every profile (WebView2 is NOT touched)
+# 2.6 Edge data across all profiles
 $profiles = Get-ChildItem "$env:SystemDrive\Users" -Directory -Force -ErrorAction SilentlyContinue |
             Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
 foreach ($u in $profiles) {
@@ -272,12 +416,29 @@ foreach ($u in $profiles) {
         Where-Object { $_.Name -like 'Microsoft.MicrosoftEdge.Stable*' -or $_.Name -eq 'Microsoft.MicrosoftEdge_8wekyb3d8bbwe' } |
         ForEach-Object { Remove-PathSafe $_.FullName }
 }
-foreach ($p in @("${env:ProgramFiles(x86)}\Microsoft\Edge", "${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate",
-                 "${env:ProgramFiles(x86)}\Microsoft\EdgeCore", "${env:ProgramFiles(x86)}\Microsoft\Temp\EdgeUpdate",
-                 "$env:ProgramData\Microsoft\EdgeUpdate")) { Remove-PathSafe $p }
-# EdgeWebView and WindowsApps are intentionally left alone.
+foreach ($p in @(
+    "${env:ProgramFiles(x86)}\Microsoft\Edge",
+    "${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate",
+    "${env:ProgramFiles(x86)}\Microsoft\EdgeCore",
+    "${env:ProgramFiles(x86)}\Microsoft\Temp\EdgeUpdate",
+    "$env:ProgramData\Microsoft\EdgeUpdate"
+)) {
+    Remove-PathSafe $p
+}
 
-# 2.7 Edge autostart entries
+# Folder-blocker placeholder (prevents WU from recreating Edge directory)
+$edgePlaceholder = "${env:ProgramFiles(x86)}\Microsoft\Edge"
+if (-not (Test-Path -LiteralPath $edgePlaceholder)) {
+    try {
+        New-Item -Path $edgePlaceholder -ItemType File -Force -ErrorAction Stop | Out-Null
+        & attrib.exe +r +s +h "$edgePlaceholder"
+        Write-Log "Created folder-blocker file: $edgePlaceholder" 'OK'
+    } catch {
+        Write-Log "Failed to create placeholder ${edgePlaceholder}: $($_.Exception.Message)" 'WARN'
+    }
+}
+
+# 2.7 Edge autostart
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if (Test-Path $runKey) {
     (Get-Item $runKey).Property | Where-Object { $_ -like 'MicrosoftEdgeAutoLaunch*' } | ForEach-Object {
@@ -289,43 +450,60 @@ if (Test-Path $runKey) {
 
 #region ── 3. Bloatware ───────────────────────────────────────────────────────
 Section 'Preinstalled bloatware removal'
-# Exact names instead of masks (fixes the *People* -> PeopleExperienceHost error)
 $Bloatware = @(
     'Microsoft.BingNews','Microsoft.BingWeather','Microsoft.GetHelp','Microsoft.Getstarted',
     'Microsoft.MicrosoftOfficeHub','Microsoft.MicrosoftSolitaireCollection','Microsoft.People',
     'Microsoft.SkypeApp','Microsoft.WindowsFeedbackHub','Microsoft.XboxApp','Microsoft.XboxGameOverlay',
     'Microsoft.XboxGamingOverlay','Microsoft.XboxIdentityProvider','Microsoft.XboxSpeechToTextOverlay',
-    'Microsoft.YourPhone','Microsoft.ZuneMusic','Microsoft.ZuneVideo','*Clipchamp*','*Copilot*',
+    'Microsoft.YourPhone','Microsoft.ZuneMusic','Microsoft.ZuneVideo',
+    '*Clipchamp*','*Copilot*',
     'Microsoft.Edge.GameAssist','MicrosoftWindows.CrossDevice','Microsoft.Windows.DevHome','Microsoft.OneDrive.Photos'
 )
-if ($RemoveAsusUtils) { $Bloatware += @('B9ECED6F.ASUSPCAssistant','IntelligoTechnologyInc.541271065CCE8') }
-foreach ($app in $Bloatware) { Remove-AppxPackageSafe $app }
+if ($RemoveAsusUtils) {
+    $Bloatware += @('B9ECED6F.ASUSPCAssistant','IntelligoTechnologyInc.541271065CCE8')
+}
+foreach ($app in $Bloatware) {
+    Remove-AppxPackageSafe $app
+}
 #endregion
 
 #region ── 4. OneDrive ────────────────────────────────────────────────────────
 Section 'OneDrive full removal'
-Write-Log "Personal files in $env:USERPROFILE\OneDrive are NOT deleted — check them manually!" 'WARN'
+Write-Log "Personal files in $env:USERPROFILE\OneDrive are NOT deleted — check manually!" 'WARN'
 Stop-Process -Name 'OneDrive','OneDriveStandaloneUpdater','FileCoAuth' -Force -ErrorAction SilentlyContinue
 
-$odSetups = @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe")
+$odSetups = @(
+    "$env:SystemRoot\System32\OneDriveSetup.exe",
+    "$env:SystemRoot\SysWOW64\OneDriveSetup.exe"
+)
 $odSetups += (Get-Item "$env:LOCALAPPDATA\Microsoft\OneDrive\OneDriveSetup.exe",
-                       "$env:LOCALAPPDATA\Microsoft\OneDrive\*\OneDriveSetup.exe",
-                       "$env:ProgramFiles\Microsoft OneDrive\*\OneDriveSetup.exe",
-                       "${env:ProgramFiles(x86)}\Microsoft OneDrive\*\OneDriveSetup.exe" -ErrorAction SilentlyContinue).FullName
+              "$env:LOCALAPPDATA\Microsoft\OneDrive\*\OneDriveSetup.exe",
+              "$env:ProgramFiles\Microsoft OneDrive\*\OneDriveSetup.exe",
+              "${env:ProgramFiles(x86)}\Microsoft OneDrive\*\OneDriveSetup.exe" -ErrorAction SilentlyContinue).FullName
+
 foreach ($s in ($odSetups | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)) {
     Write-Log "OneDrive uninstaller: $s (may take 10-30s)"
     Start-Process -FilePath $s -ArgumentList '/uninstall' -Wait
 }
-foreach ($p in @("$env:LOCALAPPDATA\Microsoft\OneDrive", "$env:ProgramData\Microsoft OneDrive", 'C:\OneDriveTemp',
-                 "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OneDrive.lnk",
-                 "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\OneDrive.lnk")) { Remove-PathSafe $p }
+
+foreach ($p in @(
+    "$env:LOCALAPPDATA\Microsoft\OneDrive",
+    "$env:ProgramData\Microsoft OneDrive",
+    'C:\OneDriveTemp',
+    "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OneDrive.lnk",
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\OneDrive.lnk"
+)) {
+    Remove-PathSafe $p
+}
+
 Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'OneDrive*' } |
     ForEach-Object { Disable-TaskSafe ($_.TaskPath + $_.TaskName) }
 
-# 4.x Sweep OneDrive autostart values from ALL loaded hives (Run + RunOnce, incl. .DEFAULT)
+# Sweep ALL loaded hives for OneDrive autostart
 $runRoots = @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue |
-              ForEach-Object { "$($_.PSPath)\Software\Microsoft\Windows\CurrentVersion" }) +
-            'HKLM:\Software\Microsoft\Windows\CurrentVersion'
+    ForEach-Object { "$($_.PSPath)\Software\Microsoft\Windows\CurrentVersion" }) +
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion'
+
 foreach ($root in $runRoots) {
     foreach ($sub in 'Run','RunOnce') {
         $p = "$root\$sub"
@@ -335,13 +513,16 @@ foreach ($root in $runRoots) {
                 try {
                     Remove-ItemProperty -Path $p -Name $_ -Force -ErrorAction Stop
                     Write-Log "Autostart: removed '$_' from $p" 'OK'
-                } catch { Write-Log "Failed: $p\$_ — $($_.Exception.Message)" 'WARN' }
+                } catch {
+                    Write-Log "Failed: $p\$_ — $($_.Exception.Message)" 'WARN'
+                }
             }
         }
     }
 }
 
 Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive' 'DisableFileSyncNGSC' 1
+
 if (-not (Get-PSDrive HKCR -ErrorAction SilentlyContinue)) {
     New-PSDrive -Name HKCR -PSProvider Registry -Root HKEY_CLASSES_ROOT | Out-Null
 }
@@ -350,15 +531,15 @@ foreach ($clsid in 'HKCR:\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}',
     if (Test-Path $clsid) { Set-RegValue $clsid 'System.IsPinnedToNameSpaceTree' 0 }
 }
 
-# 4.y Fallback: if the OneDrive app folder survived (locked files), delete it at next logon.
-#     Must stay AFTER the sweep above: 'CleanOneDrive' matches *OneDrive*, so a re-run
-#     first clears the stale entry, then re-creates it only if still needed.
+# RunOnce fallback for locked OneDrive folder
 $odLeftover = "$env:LOCALAPPDATA\Microsoft\OneDrive"
 if (Test-Path $odLeftover) {
     $cmd = 'cmd.exe /c if exist "%LOCALAPPDATA%\Microsoft\OneDrive" rd /s /q "%LOCALAPPDATA%\Microsoft\OneDrive" 2>nul'
     Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' 'CleanOneDrive' $cmd 'String'
-    Write-Log 'OneDrive folder still present — CleanOneDrive will remove it at next logon' 'WARN'
-} else { Write-Log 'OneDrive app folder already clean — RunOnce fallback not needed' 'OK' }
+    Write-Log 'OneDrive folder still present — CleanOneDrive at next logon' 'WARN'
+} else {
+    Write-Log 'OneDrive app folder already clean' 'OK'
+}
 #endregion
 
 #region ── 5. Deep telemetry ─────────────────────────────────────────────────
@@ -373,7 +554,9 @@ foreach ($p in 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection',
 Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting' 'Disabled' 1
 Set-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows' 'CEIPEnable' 0
 
-foreach ($svc in 'DiagTrack','dmwappushservice','diagnosticshub.standardcollector.service','WerSvc') { Disable-ServiceSafe $svc }
+foreach ($svc in 'DiagTrack','dmwappushservice','diagnosticshub.standardcollector.service','WerSvc') {
+    Disable-ServiceSafe $svc
+}
 
 foreach ($t in '\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser',
                '\Microsoft\Windows\Application Experience\ProgramDataUpdater',
@@ -381,9 +564,10 @@ foreach ($t in '\Microsoft\Windows\Application Experience\Microsoft Compatibilit
                '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator',
                '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip',
                '\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector',
-               '\Microsoft\Windows\Windows Error Reporting\QueueReporting') { Disable-TaskSafe $t }
+               '\Microsoft\Windows\Windows Error Reporting\QueueReporting') {
+    Disable-TaskSafe $t
+}
 
-# ETW AutoLoggers — kernel-level tracing sessions that record diagnostics
 foreach ($logger in 'AutoLogger-Diagtrack-Listener','Diagtrack-Listener','DiagLog','SQMLogger') {
     $lp = "HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger\$logger"
     if (Test-Path $lp) { Set-RegValue $lp 'Start' 0 } else { Write-Log "AutoLogger not present: $logger" }
@@ -407,7 +591,6 @@ Set-RegValue $inp 'RestrictImplicitInkCollection' 1
 Set-RegValue $inp 'RestrictImplicitTextCollection' 1
 Set-RegValue "$inp\TrainedDataStore" 'HarvestContacts' 0
 
-# No New-Item -Force on an existing branch — fixes the PermissionDenied error
 Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'Start_TrackProgs' 0
 
 $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
@@ -426,7 +609,7 @@ foreach ($hive in 'HKCU:','HKLM:') {
     Set-RegValue "$hive\Software\Policies\Microsoft\Windows\WindowsCopilot" 'TurnOffWindowsCopilot' 1
     Set-RegValue "$hive\Software\Policies\Microsoft\Windows\WindowsAI" 'DisableAIDataAnalysis' 1
 }
-# Extras: tailored experiences and cloud-based speech recognition
+
 Set-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy' 'TailoredExperiencesWithDiagnosticDataEnabled' 0
 Set-RegValue 'HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy' 'HasAccepted' 0
 #endregion
@@ -438,14 +621,23 @@ foreach ($exe in "$env:SystemRoot\System32\CompatTelRunner.exe",
                  "$env:SystemRoot\System32\wermgr.exe") {
     if (Test-Path $exe) {
         $name = 'Block Telemetry - ' + (Split-Path $exe -Leaf)
-        if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { Write-Log "Rule already exists: $name" }
-        else {
+        if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) {
+            Write-Log "Rule already exists: $name"
+        } else {
             try {
-                $rule = @{ DisplayName = $name; Direction = 'Outbound'; Program = $exe
-                           Action = 'Block'; Profile = 'Any'; ErrorAction = 'Stop' }
+                $rule = @{
+                    DisplayName = $name
+                    Direction   = 'Outbound'
+                    Program     = $exe
+                    Action      = 'Block'
+                    Profile     = 'Any'
+                    ErrorAction = 'Stop'
+                }
                 New-NetFirewallRule @rule | Out-Null
                 Write-Log "Firewall: blocked $exe" 'OK'
-            } catch { Write-Log "Firewall ${name}: $($_.Exception.Message)" 'WARN' }
+            } catch {
+                Write-Log "Firewall ${name}: $($_.Exception.Message)" 'WARN'
+            }
         }
     }
 }
@@ -474,17 +666,24 @@ if ($BlockHosts) {
         $raw = Get-Content $HostsPath -Raw -ErrorAction SilentlyContinue
         if (-not $raw) { $raw = '' }
         $raw = $raw -replace '(?s)# BEGIN WinPrivacyCleanup.*?# END WinPrivacyCleanup\r?\n?', ''
-        $block = "# BEGIN WinPrivacyCleanup`r`n" + (($domains | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n") + "`r`n# END WinPrivacyCleanup`r`n"
+        $blockLines = $domains | ForEach-Object { "0.0.0.0 $_" }
+        $block = "# BEGIN WinPrivacyCleanup`r`n" + ($blockLines -join "`r`n") + "`r`n# END WinPrivacyCleanup`r`n"
         Set-Content -Path $HostsPath -Value ($raw.TrimEnd() + "`r`n" + $block) -Encoding Ascii -Force -ErrorAction Stop
         ipconfig /flushdns | Out-Null
         Write-Log 'hosts updated (marked block, backup saved alongside)' 'OK'
-    } catch { Write-Log "hosts: $($_.Exception.Message)" 'WARN' }
-} else { Write-Log 'Skipped (enable with -BlockHosts)' }
+    } catch {
+        Write-Log "hosts: $($_.Exception.Message)" 'WARN'
+    }
+} else {
+    Write-Log 'Skipped (enable with -BlockHosts)'
+}
 #endregion
 
 #region ── 9. Background services ────────────────────────────────────────────
 Section 'Geolocation, maps, retail, Insider'
-foreach ($svc in 'lfsvc','MapsBroker','RetailDemo','WMPNetworkSvc','wisvc') { Disable-ServiceSafe $svc }
+foreach ($svc in 'lfsvc','MapsBroker','RetailDemo','WMPNetworkSvc','wisvc') {
+    Disable-ServiceSafe $svc
+}
 #endregion
 
 #region ── 10. Shell restart & summary ───────────────────────────────────────
@@ -495,9 +694,9 @@ ipconfig /flushdns | Out-Null
 $elapsed = (Get-Date) - $StartTime
 Write-Host ''
 $summary = 'Summary: {0} ok · {1} warnings · {2} failures · elapsed {3:mm}m {3:ss}s' -f `
-           $script:StatOK, $script:StatWarn, $script:StatFail, $elapsed
+    $script:StatOK, $script:StatWarn, $script:StatFail, $elapsed
 Write-Log $summary
 Write-Log "Log saved to: $LogFile"
-Write-Log 'Reboot recommended. Re-run this script after major Windows updates.' 'WARN'
+Write-Log 'Reboot recommended. Re-run after major Windows updates.' 'WARN'
 Stop-Transcript
 #endregion
